@@ -5,12 +5,30 @@
 [![Platform](https://img.shields.io/badge/Platform-Windows%2010%20%2F%2011-0284c7.svg)](https://github.com/hebertsb/discoclaro/releases)
 [![Python](https://img.shields.io/badge/Python-3.12%2B-3776ab.svg)](pyproject.toml)
 [![Frontend](https://img.shields.io/badge/Frontend-React%20%2B%20TypeScript%20%2B%20Vite-3b82f6.svg)](dashboard/package.json)
+[![GitHub Stars](https://img.shields.io/github/stars/hebertsb/discoclaro?style=flat&logo=github&color=f59e0b&label=Apoya%20con%20una%20%E2%AD%90)](https://github.com/hebertsb/discoclaro/stargazers)
 
 **DiscoClaro** es una aplicación Open Source de análisis de almacenamiento, monitoreo histórico de crecimiento, diagnóstico físico **S.M.A.R.T. NVMe** y limpieza segura para **Windows 10 y 11**.
 
 Responde de forma visual, rápida y auditable a una pregunta concreta: **¿por qué se llena mi disco y qué puedo liberar sin romper mi sistema?**
 
-> **[Descargar DiscoClaro.exe (Windows v1.0.0)](https://github.com/hebertsb/discoclaro/releases/download/v1.0.0/DiscoClaro.exe)** — Ejecutable standalone (sin instalar Python ni Node.js).
+> **[⬇️ Descargar última versión de DiscoClaro.exe (Windows)](https://github.com/hebertsb/discoclaro/releases/latest)** — Ejecutable standalone (sin instalar Python ni Node.js).
+>
+> ⭐ **DiscoClaro es 100 % gratuito y Open Source (MIT).** Si te ayudó a liberar espacio o revisar la salud de tu SSD, **¡apoya el proyecto dejándole una estrella (★ Star) en GitHub!**
+
+---
+
+## 📸 Capturas reales
+
+<div align="center">
+  <img src="./docs/screenshots/discoclaro-resumen.png" alt="DiscoClaro — Centro de Control con estado de unidades, espacio no explicado y pronóstico de llenado" width="90%" />
+  <p><em>🧭 <b>Centro de Control:</b> estado en vivo de unidades (<code>C:</code> / <code>D:</code>), espacio no explicado, pronóstico de llenado y limpieza segura en 1 clic.</em></p>
+  <br />
+  <img src="./docs/screenshots/discoclaro-salud-smart.png" alt="DiscoClaro — Salud física S.M.A.R.T. NVMe y limpieza segura de cachés" width="90%" />
+  <p><em>🩺 <b>Salud Física S.M.A.R.T. NVMe (sin UAC):</b> vida útil restante (%), temperatura en tiempo real y acciones guiadas de limpieza de cachés.</em></p>
+  <br />
+  <img src="./docs/screenshots/discoclaro-crecimiento.png" alt="DiscoClaro — Evolución histórica de crecimiento del disco" width="90%" />
+  <p><em>📈 <b>Crecimiento Histórico:</b> evolución del espacio usado entre capturas en SQLite para detectar carpetas que crecen silenciosamente.</em></p>
+</div>
 
 ---
 
