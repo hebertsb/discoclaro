@@ -477,9 +477,9 @@ def execute_terminal_command(
         exact_cmd = f"PowerShell ({active_cwd})> {cleaned}"
 
     dialog_msg = (
-        f"Solicitud desde la Terminal de discoclaro.\n"
-        f"Carpeta / Disco activo: {active_cwd}\n\n"
-        f"¿Autorizas ejecutar este comando ahora mismo?\n\n"
+        f"Origen: Terminal Integrada de DiscoClaro\n"
+        f"Directorio activo: {active_cwd}\n\n"
+        f"Comando solicitado:\n"
         f"{limit_length(safe_text(exact_cmd), 450)}"
     )
     if not confirm("discoclaro — Confirmar comando de Terminal", dialog_msg):

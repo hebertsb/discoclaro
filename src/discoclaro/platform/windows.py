@@ -788,13 +788,225 @@ def restore_advice(
     )
 
 
-# Constantes de MessageBoxW (user32.dll) para confirmación nativa de Windows.
+# Constantes de confirmación nativa de Windows (TaskDialogIndirect / MessageBoxW).
 MB_YESNO = 0x00000004
 MB_ICONWARNING = 0x00000030
 MB_SYSTEMMODAL = 0x00001000
 MB_TOPMOST = 0x00040000
 MB_SETFOREGROUND = 0x00010000
 IDYES = 6
+IDNO = 7
+
+# Flags y recursos estándar de TaskDialogIndirect (comctl32 v6).
+_TDF_ALLOW_DIALOG_CANCELLATION = 0x0008
+_TDF_USE_COMMAND_LINKS = 0x0010
+_TDF_SIZE_TO_CONTENT = 0x01000000
+_TDN_CREATED = 0
+_TD_INFORMATION_ICON = 0xFFFD  # MAKEINTRESOURCEW(-3)
+_TD_SHIELD_ICON = 0xFFFC  # MAKEINTRESOURCEW(-4)
+_HWND_TOPMOST = -1
+_SWP_NOSIZE = 0x0001
+_SWP_NOMOVE = 0x0002
+_SWP_SHOWWINDOW = 0x0040
+
+
+class _TASKDIALOG_BUTTON(ctypes.Structure):
+    _pack_ = 1
+    _fields_ = [
+        ("nButtonID", ctypes.c_int),
+        ("pszButtonText", wintypes.LPCWSTR),
+    ]
+
+
+_PFTASKDIALOGCALLBACK = ctypes.WINFUNCTYPE(
+    ctypes.c_long,
+    wintypes.HWND,
+    wintypes.UINT,
+    wintypes.WPARAM,
+    wintypes.LPARAM,
+    ctypes.c_void_p,
+)
+
+
+class _TASKDIALOGCONFIG(ctypes.Structure):
+    _pack_ = 1
+    _fields_ = [
+        ("cbSize", wintypes.UINT),
+        ("hwndParent", wintypes.HWND),
+        ("hInstance", wintypes.HINSTANCE),
+        ("dwFlags", wintypes.DWORD),
+        ("dwCommonButtons", wintypes.DWORD),
+        ("pszWindowTitle", wintypes.LPCWSTR),
+        ("pszMainIcon", wintypes.LPCWSTR),
+        ("pszMainInstruction", wintypes.LPCWSTR),
+        ("pszContent", wintypes.LPCWSTR),
+        ("cButtons", wintypes.UINT),
+        ("pButtons", ctypes.POINTER(_TASKDIALOG_BUTTON)),
+        ("nDefaultButton", ctypes.c_int),
+        ("cRadioButtons", wintypes.UINT),
+        ("pRadioButtons", ctypes.c_void_p),
+        ("nDefaultRadioButton", ctypes.c_int),
+        ("pszVerificationText", wintypes.LPCWSTR),
+        ("pszExpandedInformation", wintypes.LPCWSTR),
+        ("pszExpandedControlText", wintypes.LPCWSTR),
+        ("pszCollapsedControlText", wintypes.LPCWSTR),
+        ("pszFooterIcon", wintypes.LPCWSTR),
+        ("pszFooter", wintypes.LPCWSTR),
+        ("pfCallback", _PFTASKDIALOGCALLBACK),
+        ("lpCallbackData", ctypes.c_void_p),
+        ("cxWidth", wintypes.UINT),
+    ]
+
+
+class _ACTCTXW(ctypes.Structure):
+    _fields_ = [
+        ("cbSize", wintypes.ULONG),
+        ("dwFlags", wintypes.DWORD),
+        ("lpSource", wintypes.LPCWSTR),
+        ("wProcessorArchitecture", wintypes.USHORT),
+        ("wLangId", wintypes.LANGID),
+        ("lpAssemblyDirectory", wintypes.LPCWSTR),
+        ("lpResourceName", wintypes.LPCWSTR),
+        ("lpApplicationName", wintypes.LPCWSTR),
+        ("hModule", wintypes.HMODULE),
+    ]
+
+
+def _split_dialog_heading(title: str) -> tuple[str, str]:
+    """Separa el título en barra de ventana formal e instrucción principal."""
+    clean = (title or "").strip()
+    for sep in (" — ", " - ", ": "):
+        if sep in clean:
+            _, rest = clean.split(sep, 1)
+            if rest.strip():
+                return ("DiscoClaro · Seguridad de Windows", rest.strip())
+    return ("DiscoClaro · Seguridad de Windows", clean or "Confirmar acción")
+
+
+def _windows_task_dialog(title: str, message: str) -> bool | None:
+    """Muestra un diálogo nativo moderno de Windows 10/11 (`TaskDialogIndirect`
+    de comctl32 v6) con escudo de seguridad, encabezado formal, botones Command
+    Link y pie de protección. Devuelve `None` si no se pudo cargar comctl32 v6."""
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    user32 = ctypes.WinDLL("user32", use_last_error=True)
+
+    sys32 = os.path.join(os.environ.get("WINDIR", r"C:\Windows"), "System32")
+    ctx = _ACTCTXW()
+    ctx.cbSize = ctypes.sizeof(_ACTCTXW)
+    ctx.dwFlags = 0x008 | 0x004  # RESOURCE_NAME_VALID | ASSEMBLY_DIRECTORY_VALID
+    ctx.lpSource = os.path.join(sys32, "shell32.dll")
+    ctx.lpAssemblyDirectory = sys32
+    ctx.lpResourceName = ctypes.cast(124, wintypes.LPCWSTR)
+
+    kernel32.CreateActCtxW.argtypes = [ctypes.POINTER(_ACTCTXW)]
+    kernel32.CreateActCtxW.restype = wintypes.HANDLE
+    kernel32.ActivateActCtx.argtypes = [
+        wintypes.HANDLE,
+        ctypes.POINTER(ctypes.c_size_t),
+    ]
+    kernel32.ActivateActCtx.restype = wintypes.BOOL
+    kernel32.DeactivateActCtx.argtypes = [wintypes.DWORD, ctypes.c_size_t]
+    kernel32.DeactivateActCtx.restype = wintypes.BOOL
+    kernel32.ReleaseActCtx.argtypes = [wintypes.HANDLE]
+    kernel32.ReleaseActCtx.restype = None
+
+    h_ctx = kernel32.CreateActCtxW(ctypes.byref(ctx))
+    invalid_handle = ctypes.c_void_p(-1).value
+    if not h_ctx or h_ctx == invalid_handle:
+        return None
+
+    cookie = ctypes.c_size_t(0)
+    activated = bool(kernel32.ActivateActCtx(h_ctx, ctypes.byref(cookie)))
+    if not activated:
+        kernel32.ReleaseActCtx(h_ctx)
+        return None
+
+    try:
+        comctl32 = ctypes.WinDLL("comctl32")
+        task_dialog = getattr(comctl32, "TaskDialogIndirect", None)
+        if task_dialog is None:
+            return None
+
+        task_dialog.argtypes = [
+            ctypes.POINTER(_TASKDIALOGCONFIG),
+            ctypes.POINTER(ctypes.c_int),
+            ctypes.POINTER(ctypes.c_int),
+            ctypes.POINTER(wintypes.BOOL),
+        ]
+        task_dialog.restype = ctypes.c_long
+
+        user32.SetWindowPos.argtypes = [
+            wintypes.HWND,
+            wintypes.HWND,
+            ctypes.c_int,
+            ctypes.c_int,
+            ctypes.c_int,
+            ctypes.c_int,
+            wintypes.UINT,
+        ]
+        user32.SetWindowPos.restype = wintypes.BOOL
+        user32.SetForegroundWindow.argtypes = [wintypes.HWND]
+        user32.SetForegroundWindow.restype = wintypes.BOOL
+
+        @_PFTASKDIALOGCALLBACK
+        def _on_notify(hwnd, msg, _wparam, _lparam, _ref):
+            if msg == _TDN_CREATED:
+                user32.SetWindowPos(
+                    hwnd,
+                    wintypes.HWND(_HWND_TOPMOST),
+                    0,
+                    0,
+                    0,
+                    0,
+                    _SWP_NOMOVE | _SWP_NOSIZE | _SWP_SHOWWINDOW,
+                )
+                user32.SetForegroundWindow(hwnd)
+            return 0
+
+        window_title, main_instruction = _split_dialog_heading(title)
+        buttons = (_TASKDIALOG_BUTTON * 2)(
+            _TASKDIALOG_BUTTON(
+                IDYES,
+                "Autorizar y ejecutar\n"
+                "Confirmar esta acción solicitada desde DiscoClaro",
+            ),
+            _TASKDIALOG_BUTTON(
+                IDNO,
+                "Cancelar\nNo realizar ningún cambio en tu equipo",
+            ),
+        )
+
+        cfg = _TASKDIALOGCONFIG()
+        cfg.cbSize = ctypes.sizeof(_TASKDIALOGCONFIG)
+        cfg.dwFlags = (
+            _TDF_USE_COMMAND_LINKS
+            | _TDF_ALLOW_DIALOG_CANCELLATION
+        )
+        cfg.cxWidth = 260
+        cfg.pszWindowTitle = window_title
+        cfg.pszMainIcon = ctypes.cast(_TD_SHIELD_ICON, wintypes.LPCWSTR)
+        cfg.pszMainInstruction = main_instruction
+        cfg.pszContent = message
+        cfg.cButtons = 2
+        cfg.pButtons = buttons
+        cfg.nDefaultButton = IDNO
+        cfg.pszFooterIcon = ctypes.cast(_TD_INFORMATION_ICON, wintypes.LPCWSTR)
+        cfg.pszFooter = (
+            "Protección nativa de Windows · "
+            "Ninguna acción se ejecuta sin tu aprobación."
+        )
+        cfg.pfCallback = _on_notify
+
+        selected = ctypes.c_int(0)
+        hr = task_dialog(ctypes.byref(cfg), ctypes.byref(selected), None, None)
+        if hr != 0:
+            return None
+        return selected.value == IDYES
+    except OSError:
+        return None
+    finally:
+        kernel32.DeactivateActCtx(0, cookie)
+        kernel32.ReleaseActCtx(h_ctx)
 
 
 def confirm_native_dialog(
@@ -803,14 +1015,17 @@ def confirm_native_dialog(
     *,
     message_box: Callable[[int, str, str, int], int] | None = None,
 ) -> bool:
-    """Muestra un diálogo nativo de Windows (`MessageBoxW`, fuera del control del
-    navegador) en primer plano y devuelve `True` solo si el usuario pulsa 'Sí'.
+    """Muestra un diálogo nativo de Windows (fuera del control del navegador) en
+    primer plano y devuelve `True` solo si el usuario autoriza la acción.
 
-    Cumple la regla de seguridad del proyecto (amenaza 2 de la sección 8.1):
-    ninguna acción ni comando disparado desde la API local se ejecuta sin que el
-    usuario lo acepte en una ventana real del sistema operativo en ese instante.
-    `message_box` se puede inyectar para probar sin abrir ventanas reales.
+    En Windows 10/11 usa `TaskDialogIndirect` (comctl32 v6) con escudo de
+    seguridad nativo y botones Command Link formales; si no está disponible o si
+    se inyecta `message_box` en pruebas, recurre a `MessageBoxW`.
     """
+    if message_box is None:
+        modern_result = _windows_task_dialog(title, message)
+        if modern_result is not None:
+            return modern_result
     box = message_box or _user32_message_box()
     flags = (
         MB_YESNO
