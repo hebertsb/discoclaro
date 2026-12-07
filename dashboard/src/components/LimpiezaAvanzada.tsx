@@ -36,6 +36,11 @@ export default function LimpiezaAvanzada() {
   const [tab, setTab] = useState<SubTab>("projects");
   const [staleDays, setStaleDays] = useState(30);
   const [onlyStale, setOnlyStale] = useState(false);
+  const [projectSearch, setProjectSearch] = useState("");
+  const [ecosystemFilter, setEcosystemFilter] = useState("all");
+  const [projectSort, setProjectSort] = useState<
+    "size_desc" | "size_asc" | "stale_desc" | "name_asc" | "name_desc"
+  >("size_desc");
 
   const [projectsData, setProjectsData] =
     useState<DevProjectsOverviewOut | null>(null);
@@ -214,9 +219,45 @@ export default function LimpiezaAvanzada() {
     );
   }
 
-  const visibleProjects = (projectsData?.projects ?? []).filter((p) =>
-    onlyStale ? p.is_stale : true,
-  );
+  const availableEcosystems = Array.from(
+    new Set((projectsData?.projects ?? []).map((p) => p.ecosystem)),
+  ).sort((a, b) => a.localeCompare(b, "es"));
+
+  const projQ = projectSearch.trim().toLowerCase();
+  const visibleProjects = (projectsData?.projects ?? [])
+    .filter((p) => {
+      if (onlyStale && !p.is_stale) return false;
+      if (ecosystemFilter !== "all" && p.ecosystem !== ecosystemFilter) {
+        return false;
+      }
+      if (
+        projQ &&
+        !(
+          p.name.toLowerCase().includes(projQ) ||
+          p.root_path.toLowerCase().includes(projQ) ||
+          p.ecosystem.toLowerCase().includes(projQ)
+        )
+      ) {
+        return false;
+      }
+      return true;
+    })
+    .slice()
+    .sort((a, b) => {
+      switch (projectSort) {
+        case "size_asc":
+          return a.reclaimable_bytes - b.reclaimable_bytes;
+        case "stale_desc":
+          return b.days_inactive - a.days_inactive;
+        case "name_asc":
+          return a.name.localeCompare(b.name, "es");
+        case "name_desc":
+          return b.name.localeCompare(a.name, "es");
+        case "size_desc":
+        default:
+          return b.reclaimable_bytes - a.reclaimable_bytes;
+      }
+    });
   const staleCount = (projectsData?.projects ?? []).filter(
     (p) => p.is_stale,
   ).length;
@@ -310,6 +351,51 @@ export default function LimpiezaAvanzada() {
             </div>
 
             <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+              <input
+                type="search"
+                className="term-input"
+                style={{ width: 210 }}
+                placeholder="Buscar proyecto o ruta…"
+                value={projectSearch}
+                onChange={(e) => setProjectSearch(e.target.value)}
+                aria-label="Buscar proyectos"
+              />
+              {availableEcosystems.length > 1 && (
+                <select
+                  className="glass-select"
+                  value={ecosystemFilter}
+                  onChange={(e) => setEcosystemFilter(e.target.value)}
+                  aria-label="Filtrar por ecosistema"
+                >
+                  <option value="all">Todos los lenguajes</option>
+                  {availableEcosystems.map((eco) => (
+                    <option key={eco} value={eco}>
+                      {eco}
+                    </option>
+                  ))}
+                </select>
+              )}
+              <select
+                className="glass-select"
+                value={projectSort}
+                onChange={(e) =>
+                  setProjectSort(
+                    e.target.value as
+                      | "size_desc"
+                      | "size_asc"
+                      | "stale_desc"
+                      | "name_asc"
+                      | "name_desc",
+                  )
+                }
+                aria-label="Ordenar proyectos"
+              >
+                <option value="size_desc">Tamaño: mayor a menor</option>
+                <option value="size_asc">Tamaño: menor a mayor</option>
+                <option value="stale_desc">Más antiguos sin tocar</option>
+                <option value="name_asc">Nombre: A → Z</option>
+                <option value="name_desc">Nombre: Z → A</option>
+              </select>
               <label style={{ display: "inline-flex", alignItems: "center", gap: 6, fontSize: 12 }}>
                 <span>Antiguo si supera:</span>
                 <select

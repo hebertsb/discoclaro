@@ -39,6 +39,10 @@ export default function Recomendaciones({
     status: "loading",
   });
   const [filterLevel, setFilterLevel] = useState<"all" | "safe" | "review" | "move">("all");
+  const [searchText, setSearchText] = useState("");
+  const [sortBy, setSortBy] = useState<
+    "size_desc" | "size_asc" | "name_asc" | "name_desc"
+  >("size_desc");
   const [copiedTarget, setCopiedTarget] = useState<string | null>(null);
   const [busyTarget, setBusyTarget] = useState<string | null>(null);
   const [feedback, setFeedback] = useState<string | null>(null);
@@ -141,10 +145,40 @@ export default function Recomendaciones({
   const totalRecoverable = state.data.reduce((sum, item) => sum + item.size_bytes, 0);
   const safeItems = state.data.filter((i) => i.level === "safe");
   const safeBytes = safeItems.reduce((sum, item) => sum + item.size_bytes, 0);
-  const filtered =
+  const recQuery = searchText.trim().toLowerCase();
+  const filtered = (
     filterLevel === "all"
       ? state.data
-      : state.data.filter((item) => item.level === filterLevel);
+      : state.data.filter((item) => item.level === filterLevel)
+  )
+    .filter(
+      (item) =>
+        !recQuery ||
+        item.name.toLowerCase().includes(recQuery) ||
+        item.program.toLowerCase().includes(recQuery) ||
+        item.explanation.toLowerCase().includes(recQuery) ||
+        (item.location_path && item.location_path.toLowerCase().includes(recQuery)),
+    )
+    .slice()
+    .sort((a, b) => {
+      switch (sortBy) {
+        case "size_asc":
+          return a.size_bytes - b.size_bytes;
+        case "name_asc":
+          return `${a.program} ${a.name}`.localeCompare(
+            `${b.program} ${b.name}`,
+            "es",
+          );
+        case "name_desc":
+          return `${b.program} ${b.name}`.localeCompare(
+            `${a.program} ${a.name}`,
+            "es",
+          );
+        case "size_desc":
+        default:
+          return b.size_bytes - a.size_bytes;
+      }
+    });
 
   async function handleCleanSafeBatch() {
     if (safeItems.length === 0) return;
@@ -219,6 +253,34 @@ export default function Recomendaciones({
               03 · Mover ({state.data.filter((i) => i.level === "move").length})
             </button>
             </div>
+            <input
+              type="search"
+              className="term-input"
+              style={{ width: 220 }}
+              placeholder="Buscar app, caché o ruta…"
+              value={searchText}
+              onChange={(e) => setSearchText(e.target.value)}
+              aria-label="Buscar recomendaciones"
+            />
+            <select
+              className="glass-select"
+              value={sortBy}
+              onChange={(e) =>
+                setSortBy(
+                  e.target.value as
+                    | "size_desc"
+                    | "size_asc"
+                    | "name_asc"
+                    | "name_desc",
+                )
+              }
+              aria-label="Ordenar recomendaciones"
+            >
+              <option value="size_desc">Tamaño: mayor a menor</option>
+              <option value="size_asc">Tamaño: menor a mayor</option>
+              <option value="name_asc">Nombre: A → Z</option>
+              <option value="name_desc">Nombre: Z → A</option>
+            </select>
           </div>
         </div>
         {feedback && (

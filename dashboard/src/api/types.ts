@@ -411,3 +411,95 @@ export interface PhysicalDiskHealthOut {
   written_tb?: number | null;
   smart_available: boolean;
 }
+
+export interface PartitionSegmentOut {
+  disk_number: number;
+  partition_number: number | null;
+  drive_letter: string | null;
+  label: string;
+  file_system: string;
+  kind: "system_os" | "data" | "protected" | "unallocated";
+  type_name: string;
+  offset_bytes: number;
+  size_bytes: number;
+  free_bytes: number | null;
+  is_protected: boolean;
+  can_shrink: boolean;
+  can_extend_right: boolean;
+  blocked_right_by: string | null;
+}
+
+export interface PhysicalDiskLayoutOut {
+  disk_number: number;
+  friendly_name: string;
+  bus_type: string;
+  partition_style: string;
+  size_bytes: number;
+  allocated_bytes: number;
+  unallocated_bytes: number;
+  is_removable: boolean;
+  is_system: boolean;
+  health_status: string;
+  segments: PartitionSegmentOut[];
+}
+
+export interface PartitionsOverviewOut {
+  disks: PhysicalDiskLayoutOut[];
+  available_letters: string[];
+}
+
+export interface PartitionOpOut {
+  operation: string;
+  succeeded: boolean;
+  message: string;
+}
+
+export interface CloneTargetVolumeOut {
+  drive: string;
+  root: string;
+  label: string;
+  file_system: string;
+  bus_type: string;
+  is_removable: boolean;
+  total_bytes: number;
+  free_bytes: number;
+}
+
+export interface QuickSourceFolderOut {
+  id: string;
+  name: string;
+  path: string;
+}
+
+export interface CloneTargetsOverviewOut {
+  volumes: CloneTargetVolumeOut[];
+  quick_sources: QuickSourceFolderOut[];
+}
+
+export interface CloneJobOut {
+  job_id: string;
+  mode: "mirror" | "move_verified";
+  source_path: string;
+  destination_path: string;
+  status: "running" | "completed" | "cancelled" | "error";
+  files_copied: number;
+  bytes_copied: number;
+  current_item: string;
+  exit_code: number | null;
+  message: string;
+  started_at: number;
+  finished_at: number | null;
+}
+
+export interface BrowseEntryOut {
+  name: string;
+  path: string;
+  is_dir: boolean;
+  size_bytes: number;
+}
+
+export interface BrowseResultOut {
+  current_path: string;
+  parent_path: string | null;
+  entries: BrowseEntryOut[];
+}

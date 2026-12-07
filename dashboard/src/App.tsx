@@ -17,6 +17,7 @@ import Recomendaciones from "./components/Recomendaciones";
 import Programas from "./components/Programas";
 import Limites from "./components/Limites";
 import LimpiezaAvanzada from "./components/LimpiezaAvanzada";
+import ParticionesClonado from "./components/ParticionesClonado";
 import TerminalView from "./components/TerminalView";
 import "./styles/terminal.css";
 
@@ -29,6 +30,7 @@ type Screen =
   | "programas"
   | "limites"
   | "avanzada"
+  | "particiones"
   | "terminal";
 
 interface NavItem {
@@ -94,6 +96,13 @@ const SCREENS: NavItem[] = [
     label: "Proyectos y Compactación",
     subtitle: "Proyectos antiguos (node_modules/.venv/build), compactador .vhdx, migración C:→D: e historial",
     tag: "08",
+    group: "gestion",
+  },
+  {
+    id: "particiones",
+    label: "Particiones y Clonado",
+    subtitle: "Mapa visual de particiones, reducir/crear/extender y DiscoDrop multihilo para discos portables",
+    tag: "09",
     group: "gestion",
   },
   {
@@ -348,6 +357,7 @@ export default function App() {
           {screen === "programas" && <Programas />}
           {screen === "limites" && <Limites />}
           {screen === "avanzada" && <LimpiezaAvanzada />}
+          {screen === "particiones" && <ParticionesClonado />}
           {screen === "terminal" && (
             <TerminalView
               pendingRequest={terminalRequest}

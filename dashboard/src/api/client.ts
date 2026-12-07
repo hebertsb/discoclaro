@@ -380,3 +380,102 @@ export function launchSystemTrayNow(): Promise<{
     {},
   );
 }
+
+export function fetchPartitions(
+  refresh = false,
+): Promise<import("./types").PartitionsOverviewOut> {
+  return fetchFreshJson<import("./types").PartitionsOverviewOut>(
+    refresh ? "/partitions?refresh=true" : "/partitions",
+  );
+}
+
+export function shrinkPartitionNow(
+  driveLetter: string,
+  shrinkGb: number,
+): Promise<import("./types").PartitionOpOut> {
+  return postJson<import("./types").PartitionOpOut>(
+    "/actions/partitions/shrink",
+    { drive_letter: driveLetter, shrink_gb: shrinkGb },
+  );
+}
+
+export function extendPartitionNow(
+  driveLetter: string,
+): Promise<import("./types").PartitionOpOut> {
+  return postJson<import("./types").PartitionOpOut>(
+    "/actions/partitions/extend",
+    { drive_letter: driveLetter },
+  );
+}
+
+export function createPartitionNow(params: {
+  disk_number: number;
+  size_gb?: number | null;
+  label: string;
+  file_system: "NTFS" | "exFAT";
+}): Promise<import("./types").PartitionOpOut> {
+  return postJson<import("./types").PartitionOpOut>(
+    "/actions/partitions/create",
+    params,
+  );
+}
+
+export function changeDriveLetterNow(
+  currentLetter: string,
+  newLetter: string,
+): Promise<import("./types").PartitionOpOut> {
+  return postJson<import("./types").PartitionOpOut>(
+    "/actions/partitions/letter",
+    { current_letter: currentLetter, new_letter: newLetter },
+  );
+}
+
+export function fetchCloneTargets(): Promise<
+  import("./types").CloneTargetsOverviewOut
+> {
+  return fetchFreshJson<import("./types").CloneTargetsOverviewOut>(
+    "/clone/targets",
+  );
+}
+
+export function programIconUrl(name: string): string {
+  return `/programs/icon?name=${encodeURIComponent(name)}`;
+}
+
+export function browseCloneDir(
+  path: string,
+): Promise<import("./types").BrowseResultOut> {
+  return fetchFreshJson<import("./types").BrowseResultOut>(
+    `/clone/browse?path=${encodeURIComponent(path)}`,
+  );
+}
+
+export function startCloneJobNow(params: {
+  source_path?: string;
+  source_paths?: string[];
+  destination_root: string;
+  mode: "mirror" | "move_verified";
+  subfolder_name?: string;
+}): Promise<import("./types").CloneJobOut> {
+  return postJson<import("./types").CloneJobOut>(
+    "/actions/clone/start",
+    params,
+  );
+}
+
+export function fetchCloneStatus(
+  jobId: string,
+): Promise<import("./types").CloneJobOut> {
+  return fetchFreshJson<import("./types").CloneJobOut>(
+    `/clone/status/${encodeURIComponent(jobId)}`,
+  );
+}
+
+export function cancelCloneJobNow(
+  jobId: string,
+): Promise<import("./types").CloneJobOut> {
+  return postJson<import("./types").CloneJobOut>(
+    `/actions/clone/cancel/${encodeURIComponent(jobId)}`,
+    {},
+  );
+}

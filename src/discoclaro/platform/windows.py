@@ -552,6 +552,7 @@ def _build_program(raw: dict[str, object]) -> Program | None:
         install_date=_optional_registry_str(raw, "InstallDate"),
         estimated_size_bytes=size_bytes,
         uninstall_string=_optional_registry_str(raw, "UninstallString"),
+        display_icon=_optional_registry_str(raw, "DisplayIcon"),
     )
 
 

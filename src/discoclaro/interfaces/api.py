@@ -1673,6 +1673,277 @@ def create_app(
         pid = tray.launch_system_tray(port=DEFAULT_PORT)
         return {"launched": True, "pid": pid}
 
+    # ── Módulo 09: Gestor de Particiones y DiscoDrop / Clonador ─────────
+
+    class PartitionShrinkIn(BaseModel):
+        drive_letter: str
+        shrink_gb: float
+
+    class PartitionExtendIn(BaseModel):
+        drive_letter: str
+
+    class PartitionCreateIn(BaseModel):
+        disk_number: int
+        size_gb: float | None = None
+        label: str = "NuevoVolumen"
+        file_system: str = "NTFS"
+
+    class PartitionLetterIn(BaseModel):
+        current_letter: str
+        new_letter: str
+
+    class CloneStartIn(BaseModel):
+        source_path: str | None = None
+        source_paths: list[str] = []
+        destination_root: str
+        mode: str = "mirror"
+        subfolder_name: str | None = None
+
+    def _partition_err(error: Exception) -> HTTPException:
+        from discoclaro.services.partitions_service import PartitionActionError
+
+        if isinstance(error, PartitionActionError):
+            if error.kind == "action_declined":
+                return HTTPException(status_code=403, detail="action_declined")
+            if error.kind in ("partition_not_found", "disk_not_found"):
+                return HTTPException(
+                    status_code=404, detail=error.detail or error.kind
+                )
+            return HTTPException(
+                status_code=400, detail=error.detail or error.kind
+            )
+        return HTTPException(status_code=500, detail="partition_failed")
+
+    def _clone_job_dict(job: object) -> dict[str, object]:
+        return {
+            "job_id": job.job_id,
+            "mode": job.mode,
+            "source_path": job.source_path,
+            "destination_path": job.destination_path,
+            "status": job.status,
+            "files_copied": job.files_copied,
+            "bytes_copied": job.bytes_copied,
+            "current_item": job.current_item,
+            "exit_code": job.exit_code,
+            "message": job.message,
+            "started_at": job.started_at,
+            "finished_at": job.finished_at,
+        }
+
+    @app.get("/partitions")
+    def get_partitions(
+        refresh: bool = Query(default=False),
+    ) -> dict[str, object]:
+        from discoclaro.services import partitions_service
+
+        ov = partitions_service.list_disks_and_partitions(force_refresh=refresh)
+        return {
+            "available_letters": list(ov.available_letters),
+            "disks": [
+                {
+                    "disk_number": d.disk_number,
+                    "friendly_name": d.friendly_name,
+                    "bus_type": d.bus_type,
+                    "partition_style": d.partition_style,
+                    "size_bytes": d.size_bytes,
+                    "allocated_bytes": d.allocated_bytes,
+                    "unallocated_bytes": d.unallocated_bytes,
+                    "is_removable": d.is_removable,
+                    "is_system": d.is_system,
+                    "health_status": d.health_status,
+                    "segments": [
+                        {
+                            "disk_number": s.disk_number,
+                            "partition_number": s.partition_number,
+                            "drive_letter": s.drive_letter,
+                            "label": s.label,
+                            "file_system": s.file_system,
+                            "kind": s.kind,
+                            "type_name": s.type_name,
+                            "offset_bytes": s.offset_bytes,
+                            "size_bytes": s.size_bytes,
+                            "free_bytes": s.free_bytes,
+                            "is_protected": s.is_protected,
+                            "can_shrink": s.can_shrink,
+                            "can_extend_right": s.can_extend_right,
+                            "blocked_right_by": s.blocked_right_by,
+                        }
+                        for s in d.segments
+                    ],
+                }
+                for d in ov.disks
+            ],
+        }
+
+    @app.post("/actions/partitions/shrink")
+    def post_partition_shrink(payload: PartitionShrinkIn) -> dict[str, object]:
+        from discoclaro.services import partitions_service
+
+        try:
+            res = partitions_service.shrink_partition(
+                payload.drive_letter, payload.shrink_gb
+            )
+        except partitions_service.PartitionActionError as err:
+            raise _partition_err(err) from err
+        return {
+            "operation": res.operation,
+            "succeeded": res.succeeded,
+            "message": res.message,
+        }
+
+    @app.post("/actions/partitions/extend")
+    def post_partition_extend(payload: PartitionExtendIn) -> dict[str, object]:
+        from discoclaro.services import partitions_service
+
+        try:
+            res = partitions_service.extend_partition(payload.drive_letter)
+        except partitions_service.PartitionActionError as err:
+            raise _partition_err(err) from err
+        return {
+            "operation": res.operation,
+            "succeeded": res.succeeded,
+            "message": res.message,
+        }
+
+    @app.post("/actions/partitions/create")
+    def post_partition_create(payload: PartitionCreateIn) -> dict[str, object]:
+        from discoclaro.services import partitions_service
+
+        try:
+            res = partitions_service.create_partition(
+                payload.disk_number,
+                size_gb=payload.size_gb,
+                label=payload.label,
+                file_system=payload.file_system,
+            )
+        except partitions_service.PartitionActionError as err:
+            raise _partition_err(err) from err
+        return {
+            "operation": res.operation,
+            "succeeded": res.succeeded,
+            "message": res.message,
+        }
+
+    @app.post("/actions/partitions/letter")
+    def post_partition_letter(payload: PartitionLetterIn) -> dict[str, object]:
+        from discoclaro.services import partitions_service
+
+        try:
+            res = partitions_service.change_drive_letter(
+                payload.current_letter, payload.new_letter
+            )
+        except partitions_service.PartitionActionError as err:
+            raise _partition_err(err) from err
+        return {
+            "operation": res.operation,
+            "succeeded": res.succeeded,
+            "message": res.message,
+        }
+
+    @app.get("/clone/targets")
+    def get_clone_targets() -> dict[str, object]:
+        from discoclaro.services import partitions_service
+
+        ov = partitions_service.list_clone_targets()
+        return {
+            "volumes": [
+                {
+                    "drive": v.drive,
+                    "root": v.root,
+                    "label": v.label,
+                    "file_system": v.file_system,
+                    "bus_type": v.bus_type,
+                    "is_removable": v.is_removable,
+                    "total_bytes": v.total_bytes,
+                    "free_bytes": v.free_bytes,
+                }
+                for v in ov.volumes
+            ],
+            "quick_sources": [
+                {"id": q.id, "name": q.name, "path": q.path}
+                for q in ov.quick_sources
+            ],
+        }
+
+    @app.get("/programs/icon")
+    def get_program_icon(name: str = Query(...)) -> Response:
+        from discoclaro.platform import program_icons
+
+        progs = windows.installed_programs()
+        target = next(
+            (p for p in progs if p.name.casefold() == name.strip().casefold()),
+            None,
+        )
+        if target is None:
+            raise HTTPException(status_code=404, detail="program_not_found")
+        src, idx = program_icons.resolve_program_icon_source(target)
+        if not src:
+            raise HTTPException(status_code=404, detail="icon_not_found")
+        png = program_icons.extract_icon_png(src, idx)
+        if not png:
+            raise HTTPException(status_code=404, detail="icon_not_found")
+        return Response(
+            content=png,
+            media_type="image/png",
+            headers={"Cache-Control": "public, max-age=86400"},
+        )
+
+    @app.get("/clone/browse")
+    def get_clone_browse(path: str = Query(...)) -> dict[str, object]:
+        from discoclaro.services import partitions_service
+
+        try:
+            res = partitions_service.browse_directory(path)
+        except partitions_service.PartitionActionError as err:
+            raise _partition_err(err) from err
+        return {
+            "current_path": res.current_path,
+            "parent_path": res.parent_path,
+            "entries": [
+                {
+                    "name": e.name,
+                    "path": e.path,
+                    "is_dir": e.is_dir,
+                    "size_bytes": e.size_bytes,
+                }
+                for e in res.entries
+            ],
+        }
+
+    @app.post("/actions/clone/start")
+    def post_clone_start(payload: CloneStartIn) -> dict[str, object]:
+        from discoclaro.services import partitions_service
+
+        try:
+            job = partitions_service.start_clone_job(
+                source_path=payload.source_path,
+                source_paths=payload.source_paths or None,
+                destination_root=payload.destination_root,
+                mode=payload.mode,
+                subfolder_name=payload.subfolder_name,
+            )
+        except partitions_service.PartitionActionError as err:
+            raise _partition_err(err) from err
+        return _clone_job_dict(job)
+
+    @app.get("/clone/status/{job_id}")
+    def get_clone_status(job_id: str) -> dict[str, object]:
+        from discoclaro.services import partitions_service
+
+        job = partitions_service.get_clone_job(job_id)
+        if job is None:
+            raise HTTPException(status_code=404, detail="clone_job_not_found")
+        return _clone_job_dict(job)
+
+    @app.post("/actions/clone/cancel/{job_id}")
+    def post_clone_cancel(job_id: str) -> dict[str, object]:
+        from discoclaro.services import partitions_service
+
+        job = partitions_service.cancel_clone_job(job_id)
+        if job is None:
+            raise HTTPException(status_code=404, detail="clone_job_not_found")
+        return _clone_job_dict(job)
+
     resolved_static = static_dir
     if resolved_static is None:
         import sys
@@ -1716,6 +1987,10 @@ def _prewarm_caches(data_dir: Path | None) -> None:
         summary_service.run_summary(data_dir)
     with contextlib.suppress(Exception):
         run_plan(data_dir)
+    with contextlib.suppress(Exception):
+        from discoclaro.services import partitions_service
+
+        partitions_service.list_disks_and_partitions()
 
 
 def run_api_server(

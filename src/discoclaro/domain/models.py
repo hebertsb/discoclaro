@@ -271,6 +271,7 @@ class Program:
     install_date: str | None
     estimated_size_bytes: int | None
     uninstall_string: str | None
+    display_icon: str | None = None
 
     def __post_init__(self) -> None:
         if not self.name:

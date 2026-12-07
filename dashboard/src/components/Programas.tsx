@@ -5,6 +5,7 @@ import {
   fetchProgramFootprints,
   fetchPrograms,
   openInExplorer,
+  programIconUrl,
   trashPaths,
   uninstallProgram,
 } from "../api/client";
@@ -51,11 +52,69 @@ function reasonLabel(reason: string): string {
   }
 }
 
+function ProgramIcon({ name }: { name: string }) {
+  const [failed, setFailed] = useState(false);
+  const initial = (name.trim()[0] || "A").toUpperCase();
+  if (failed) {
+    return (
+      <span
+        aria-hidden="true"
+        style={{
+          width: 34,
+          height: 34,
+          borderRadius: 9,
+          flexShrink: 0,
+          display: "inline-flex",
+          alignItems: "center",
+          justifyContent: "center",
+          fontWeight: 800,
+          fontSize: 15,
+          color: "#ffffff",
+          background: "linear-gradient(135deg, #2563eb 0%, #3b82f6 100%)",
+        }}
+      >
+        {initial}
+      </span>
+    );
+  }
+  return (
+    <span
+      style={{
+        width: 38,
+        height: 38,
+        flexShrink: 0,
+        display: "inline-flex",
+        alignItems: "center",
+        justifyContent: "center",
+      }}
+    >
+      <img
+        src={programIconUrl(name)}
+        alt=""
+        width={32}
+        height={32}
+        loading="lazy"
+        onError={() => setFailed(true)}
+        style={{
+          display: "block",
+          objectFit: "contain",
+          filter: "drop-shadow(0 2px 4px rgba(0, 0, 0, 0.14))",
+        }}
+      />
+    </span>
+  );
+}
+
 export default function Programas() {
   const [state, setState] = useState<Loadable<ProgramsOverviewOut>>({
     status: "loading",
   });
   const [filterText, setFilterText] = useState("");
+  const [sortBy, setSortBy] = useState<
+    "size_desc" | "size_asc" | "name_asc" | "name_desc" | "publisher_asc" | "date_desc"
+  >("size_desc");
+  const [driveFilter, setDriveFilter] = useState<string>("all");
+  const [onlyWithSize, setOnlyWithSize] = useState(false);
   const [expandedProgram, setExpandedProgram] = useState<string | null>(null);
   const [liveFootprints, setLiveFootprints] = useState<Record<string, FootprintOut[]>>({});
   const [loadingFootprintFor, setLoadingFootprintFor] = useState<string | null>(null);
@@ -241,14 +300,56 @@ export default function Programas() {
     );
   }
 
+  const availableDrives = Array.from(
+    new Set(
+      state.data.installed
+        .map((i) => i.install_location?.trim().slice(0, 2).toUpperCase())
+        .filter((d): d is string => Boolean(d && /^[A-Z]:$/.test(d))),
+    ),
+  ).sort();
+
   const query = filterText.trim().toLowerCase();
-  const filteredInstalled = state.data.installed.filter(
-    (item) =>
-      !query ||
-      item.name.toLowerCase().includes(query) ||
-      (item.publisher && item.publisher.toLowerCase().includes(query)) ||
-      (item.install_location && item.install_location.toLowerCase().includes(query)),
-  );
+  const filteredInstalled = state.data.installed
+    .filter((item) => {
+      if (
+        query &&
+        !(
+          item.name.toLowerCase().includes(query) ||
+          (item.publisher && item.publisher.toLowerCase().includes(query)) ||
+          (item.install_location &&
+            item.install_location.toLowerCase().includes(query))
+        )
+      ) {
+        return false;
+      }
+      if (driveFilter !== "all") {
+        const drv = item.install_location?.trim().slice(0, 2).toUpperCase();
+        if (drv !== driveFilter) return false;
+      }
+      if (onlyWithSize && item.total_bytes <= 0) return false;
+      return true;
+    })
+    .slice()
+    .sort((a, b) => {
+      switch (sortBy) {
+        case "size_asc":
+          return a.total_bytes - b.total_bytes || a.name.localeCompare(b.name, "es");
+        case "name_asc":
+          return a.name.localeCompare(b.name, "es");
+        case "name_desc":
+          return b.name.localeCompare(a.name, "es");
+        case "publisher_asc":
+          return (
+            (a.publisher || "zzz").localeCompare(b.publisher || "zzz", "es") ||
+            a.name.localeCompare(b.name, "es")
+          );
+        case "date_desc":
+          return (b.install_date || "").localeCompare(a.install_date || "");
+        case "size_desc":
+        default:
+          return b.total_bytes - a.total_bytes || a.name.localeCompare(b.name, "es");
+      }
+    });
 
   return (
     <main
@@ -552,15 +653,76 @@ export default function Programas() {
               temporales) o desinstálalo del sistema limpiando sus restos.
             </p>
           </div>
-          <input
-            type="search"
-            className="term-input"
-            style={{ maxWidth: 320 }}
-            placeholder="Filtrar por nombre, editor o ruta…"
-            value={filterText}
-            onChange={(e) => setFilterText(e.target.value)}
-            aria-label="Filtrar programas instalados"
-          />
+          <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+            <input
+              type="search"
+              className="term-input"
+              style={{ width: 250 }}
+              placeholder="Buscar nombre, editor o ruta…"
+              value={filterText}
+              onChange={(e) => setFilterText(e.target.value)}
+              aria-label="Filtrar programas instalados"
+            />
+            <select
+              className="glass-select"
+              value={sortBy}
+              onChange={(e) =>
+                setSortBy(
+                  e.target.value as
+                    | "size_desc"
+                    | "size_asc"
+                    | "name_asc"
+                    | "name_desc"
+                    | "publisher_asc"
+                    | "date_desc",
+                )
+              }
+              aria-label="Ordenar programas"
+            >
+              <option value="size_desc">Tamaño: mayor a menor</option>
+              <option value="size_asc">Tamaño: menor a mayor</option>
+              <option value="name_asc">Nombre: A → Z</option>
+              <option value="name_desc">Nombre: Z → A</option>
+              <option value="publisher_asc">Fabricante: A → Z</option>
+              <option value="date_desc">Más recientes</option>
+            </select>
+            {availableDrives.length > 0 && (
+              <select
+                className="glass-select"
+                value={driveFilter}
+                onChange={(e) => setDriveFilter(e.target.value)}
+                aria-label="Filtrar por unidad"
+              >
+                <option value="all">Todas las unidades</option>
+                {availableDrives.map((d) => (
+                  <option key={d} value={d}>
+                    Solo {d}
+                  </option>
+                ))}
+              </select>
+            )}
+            <button
+              type="button"
+              className={`term-btn ${onlyWithSize ? "term-btn--primary" : ""}`}
+              onClick={() => setOnlyWithSize((v) => !v)}
+            >
+              {onlyWithSize ? "✓ Con tamaño" : "Con tamaño"}
+            </button>
+            {(filterText || driveFilter !== "all" || onlyWithSize || sortBy !== "size_desc") && (
+              <button
+                type="button"
+                className="term-btn"
+                onClick={() => {
+                  setFilterText("");
+                  setDriveFilter("all");
+                  setOnlyWithSize(false);
+                  setSortBy("size_desc");
+                }}
+              >
+                ✕ Limpiar
+              </button>
+            )}
+          </div>
         </div>
 
         <ul className="term-list">
@@ -578,21 +740,24 @@ export default function Programas() {
             return (
               <li key={`${prog.name}-${prog.version ?? ""}`} className="term-row-card">
                 <div className="term-row-card__header">
-                  <div style={{ minWidth: 0, flex: 1 }}>
-                    <div style={{ display: "flex", alignItems: "center", gap: "var(--space-2)", flexWrap: "wrap" }}>
-                      <strong style={{ fontSize: 15 }}>{prog.name}</strong>
-                      {prog.version && (
-                        <span className="term-badge term-badge--safe">v{prog.version}</span>
-                      )}
-                      {prog.publisher && (
-                        <span className="bento__detail">· {prog.publisher}</span>
+                  <div style={{ display: "flex", alignItems: "flex-start", gap: 12, minWidth: 0, flex: 1 }}>
+                    <ProgramIcon name={prog.name} />
+                    <div style={{ minWidth: 0, flex: 1 }}>
+                      <div style={{ display: "flex", alignItems: "center", gap: "var(--space-2)", flexWrap: "wrap" }}>
+                        <strong style={{ fontSize: 15 }}>{prog.name}</strong>
+                        {prog.version && (
+                          <span className="term-badge term-badge--safe">v{prog.version}</span>
+                        )}
+                        {prog.publisher && (
+                          <span className="bento__detail">· {prog.publisher}</span>
+                        )}
+                      </div>
+                      {prog.install_location && (
+                        <div className="term-path" style={{ marginTop: 4, color: "var(--color-text-secondary)" }}>
+                          {prog.install_location}
+                        </div>
                       )}
                     </div>
-                    {prog.install_location && (
-                      <div className="term-path" style={{ marginTop: 4, color: "var(--color-text-secondary)" }}>
-                        {prog.install_location}
-                      </div>
-                    )}
                   </div>
 
                   <div style={{ display: "flex", alignItems: "center", gap: "var(--space-2)", flexWrap: "wrap" }}>
