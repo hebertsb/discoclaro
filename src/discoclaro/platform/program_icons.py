@@ -11,11 +11,17 @@ import ctypes
 import os
 import shlex
 import struct
-import winreg
+import sys
 import zlib
-from ctypes import wintypes
 from functools import lru_cache
 from pathlib import Path
+
+if sys.platform == "win32":
+    import winreg
+    from ctypes import wintypes
+else:
+    winreg = None  # type: ignore[assignment]
+    wintypes = None  # type: ignore[assignment]
 
 from discoclaro.domain.models import Program
 
@@ -25,6 +31,8 @@ def _msi_product_icons() -> dict[str, str]:
     """Lee `ProductName -> ProductIcon` de las claves Installer de Windows
     (donde MSI guarda los íconos de apps como MongoDB, MySQL Workbench, etc.)."""
     icons: dict[str, str] = {}
+    if winreg is None:
+        return icons
     roots = (
         (winreg.HKEY_LOCAL_MACHINE, r"SOFTWARE\Classes\Installer\Products"),
         (winreg.HKEY_CURRENT_USER, r"SOFTWARE\Microsoft\Installer\Products"),
@@ -203,6 +211,8 @@ def resolve_program_icon_source(program: Program) -> tuple[str | None, int]:
 @lru_cache(maxsize=256)
 def extract_icon_png(file_path: str, icon_index: int = 0) -> bytes | None:
     """Extrae el ícono de 32×32 píxeles de un `.exe`/`.ico`/`.dll` como PNG."""
+    if sys.platform != "win32" or wintypes is None:
+        return None
     if not file_path or not os.path.isfile(file_path):
         return None
     try:

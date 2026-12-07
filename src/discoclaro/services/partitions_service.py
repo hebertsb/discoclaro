@@ -15,17 +15,24 @@ from __future__ import annotations
 
 import json
 import os
+import plistlib
 import re
 import shutil
 import subprocess
+import sys
 import tempfile
 import threading
 import time
 import uuid
 from collections.abc import Callable, Mapping, Sequence
-from ctypes import create_unicode_buffer, windll
 from dataclasses import dataclass, field
 from pathlib import Path
+
+if sys.platform == "win32":
+    from ctypes import create_unicode_buffer, windll
+else:
+    create_unicode_buffer = None  # type: ignore[assignment]
+    windll = None  # type: ignore[assignment]
 
 from discoclaro.domain.formatting import format_bytes, safe_text
 from discoclaro.platform import windows
@@ -402,6 +409,155 @@ def invalidate_partitions_cache() -> None:
         _partitions_cache = None
 
 
+def _list_posix_disks() -> PartitionsOverview:
+    """Lee discos y particiones en Linux (`lsblk -J -b`) o macOS (`diskutil`)."""
+    disks: list[PhysicalDiskLayout] = []
+    try:
+        if sys.platform == "darwin":
+            du = shutil.which("diskutil")
+            if not du:
+                return PartitionsOverview(disks=(), available_letters=())
+            res = subprocess.run(  # noqa: S603
+                [du, "list", "-plist"],
+                capture_output=True,
+                timeout=10.0,
+            )
+            if res.returncode != 0 or not res.stdout:
+                return PartitionsOverview(disks=(), available_letters=())
+            data = plistlib.loads(res.stdout)
+            for idx, d in enumerate(data.get("AllDisksAndPartitions", [])):
+                dev_id = str(d.get("DeviceIdentifier") or f"disk{idx}")
+                total = int(d.get("Size") or 0)
+                segs: list[PartitionSegment] = []
+                offset = 0
+                for p_idx, p in enumerate(d.get("Partitions", []), start=1):
+                    psize = int(p.get("Size") or 0)
+                    mp = str(p.get("MountPoint") or "")
+                    content = str(p.get("Content") or "Partition")
+                    label = str(p.get("VolumeName") or content or dev_id)
+                    free_b = None
+                    if mp and os.path.isdir(mp):
+                        try:
+                            free_b = shutil.disk_usage(mp).free
+                        except OSError:
+                            pass
+                    is_sys = mp == "/" or "EFI" in content.upper()
+                    segs.append(
+                        PartitionSegment(
+                            disk_number=idx,
+                            partition_number=p_idx,
+                            drive_letter=mp or None,
+                            label=label,
+                            file_system=content,
+                            kind="system_os"
+                            if mp == "/"
+                            else ("protected" if is_sys else "data"),
+                            type_name=content,
+                            offset_bytes=offset,
+                            size_bytes=psize,
+                            free_bytes=free_b,
+                            is_protected=is_sys,
+                            can_shrink=False,
+                            can_extend_right=False,
+                            blocked_right_by=None,
+                        )
+                    )
+                    offset += psize
+                disks.append(
+                    PhysicalDiskLayout(
+                        disk_number=idx,
+                        friendly_name=f"/dev/{dev_id}",
+                        bus_type="macOS",
+                        partition_style="GPT",
+                        size_bytes=total,
+                        allocated_bytes=offset,
+                        unallocated_bytes=max(0, total - offset),
+                        is_removable=False,
+                        is_system=any(s.drive_letter == "/" for s in segs),
+                        health_status="Healthy",
+                        segments=tuple(segs),
+                    )
+                )
+            return PartitionsOverview(disks=tuple(disks), available_letters=())
+
+        lsblk = shutil.which("lsblk")
+        if not lsblk:
+            return PartitionsOverview(disks=(), available_letters=())
+        res = subprocess.run(  # noqa: S603
+            [
+                lsblk,
+                "-J",
+                "-b",
+                "-o",
+                "NAME,MODEL,SIZE,TYPE,MOUNTPOINT,FSTYPE,LABEL,TRAN",
+            ],
+            capture_output=True,
+            text=True,
+            timeout=10.0,
+        )
+        if res.returncode != 0 or not res.stdout:
+            return PartitionsOverview(disks=(), available_letters=())
+        data = json.loads(res.stdout)
+        for idx, blk in enumerate(data.get("blockdevices", [])):
+            if blk.get("type") != "disk":
+                continue
+            total = int(blk.get("size") or 0)
+            tran = str(blk.get("tran") or "Disk").upper()
+            segs = []
+            offset = 0
+            for p_idx, ch in enumerate(blk.get("children") or [], start=1):
+                psize = int(ch.get("size") or 0)
+                mp = str(ch.get("mountpoint") or "")
+                fs = str(ch.get("fstype") or "")
+                label = str(ch.get("label") or ch.get("name") or "")
+                free_b = None
+                if mp and os.path.isdir(mp):
+                    try:
+                        free_b = shutil.disk_usage(mp).free
+                    except OSError:
+                        pass
+                is_sys = mp in ("/", "/boot", "/boot/efi")
+                segs.append(
+                    PartitionSegment(
+                        disk_number=idx,
+                        partition_number=p_idx,
+                        drive_letter=mp or None,
+                        label=label or f"/dev/{ch.get('name', '')}",
+                        file_system=fs,
+                        kind="system_os"
+                        if mp == "/"
+                        else ("protected" if is_sys else "data"),
+                        type_name=str(ch.get("type") or "part"),
+                        offset_bytes=offset,
+                        size_bytes=psize,
+                        free_bytes=free_b,
+                        is_protected=is_sys,
+                        can_shrink=False,
+                        can_extend_right=False,
+                        blocked_right_by=None,
+                    )
+                )
+                offset += psize
+            disks.append(
+                PhysicalDiskLayout(
+                    disk_number=idx,
+                    friendly_name=str(blk.get("model") or blk.get("name") or ""),
+                    bus_type=tran,
+                    partition_style="GPT",
+                    size_bytes=total,
+                    allocated_bytes=offset,
+                    unallocated_bytes=max(0, total - offset),
+                    is_removable=tran == "USB",
+                    is_system=any(s.drive_letter == "/" for s in segs),
+                    health_status="Healthy",
+                    segments=tuple(segs),
+                )
+            )
+    except (OSError, ValueError, subprocess.TimeoutExpired):
+        return PartitionsOverview(disks=(), available_letters=())
+    return PartitionsOverview(disks=tuple(disks), available_letters=())
+
+
 def list_disks_and_partitions(
     *,
     query_json: Callable[[str], object] = _run_ps_json,
@@ -420,6 +576,12 @@ def list_disks_and_partitions(
                 ts, cached = _partitions_cache
                 if time.monotonic() - ts < _PARTITIONS_CACHE_TTL_S:
                     return cached
+
+    if sys.platform != "win32" and use_cache:
+        overview = _list_posix_disks()
+        with _partitions_cache_lock:
+            _partitions_cache = (time.monotonic(), overview)
+        return overview
 
     ps_script = (
         "$ErrorActionPreference='SilentlyContinue'; "
@@ -749,9 +911,45 @@ def change_drive_letter(
 # ───────────────────────── DiscoDrop / Clonador Multihilo ─────────────────────────
 
 
+def _fast_posix_volumes() -> list[CloneTargetVolume]:
+    """Enumera volúmenes montados en Linux y macOS en <5 ms."""
+    from discoclaro.adapters.volumes import _posix_mount_roots
+
+    vols: list[CloneTargetVolume] = []
+    for root in _posix_mount_roots():
+        try:
+            usage = shutil.disk_usage(root)
+        except OSError:
+            continue
+        if usage.total <= 0:
+            continue
+        is_rem = root != "/" and (
+            root.startswith("/Volumes/")
+            or root.startswith("/media/")
+            or root.startswith("/run/media/")
+            or root.startswith("/mnt/")
+        )
+        label = "Sistema (/)" if root == "/" else Path(root).name
+        vols.append(
+            CloneTargetVolume(
+                drive=root,
+                root=root,
+                label=label,
+                file_system="APFS" if sys.platform == "darwin" else "POSIX",
+                bus_type="USB" if is_rem else "Local",
+                is_removable=is_rem,
+                total_bytes=usage.total,
+                free_bytes=usage.free,
+            )
+        )
+    return vols
+
+
 def _fast_win32_volumes() -> list[CloneTargetVolume]:
     """Enumera unidades montadas (fijas y USB extraíbles) en <3 ms usando Win32
     puro (`GetDriveTypeW` + `GetVolumeInformationW` + `shutil.disk_usage`)."""
+    if sys.platform != "win32" or windll is None or create_unicode_buffer is None:
+        return _fast_posix_volumes()
     k32 = windll.kernel32
     vols: list[CloneTargetVolume] = []
     for root in os.listdrives():
@@ -1058,6 +1256,13 @@ def start_clone_job(
     if not confirm("DiscoClaro — Confirmar clonado de disco/archivos", dialog_msg):
         raise PartitionActionError("action_declined", normalized_sources[0])
 
+    if sys.platform != "win32":
+        return _start_posix_clone_job(
+            normalized_sources=normalized_sources,
+            final_dst=final_dst,
+            mode=mode,
+        )
+
     robocopy = _robocopy_exe()
     if not os.path.isfile(robocopy):
         raise PartitionActionError("robocopy_not_found")
@@ -1175,6 +1380,89 @@ def start_clone_job(
         except OSError as err:
             state.status = "error"
             state.message = f"Error ejecutando Robocopy: {err}"
+            state.finished_at = time.time()
+        finally:
+            state._proc = None
+
+    threading.Thread(target=_worker, daemon=True).start()
+    return state
+
+
+def _start_posix_clone_job(
+    *,
+    normalized_sources: list[str],
+    final_dst: str,
+    mode: str,
+) -> CloneJobState:
+    """Motor DiscoDrop en Linux y macOS usando `rsync` (o `shutil` como respaldo)."""
+    job_id = uuid.uuid4().hex[:12]
+    state = CloneJobState(
+        job_id=job_id,
+        mode=mode,
+        source_path=", ".join(normalized_sources[:3]),
+        destination_path=final_dst,
+    )
+    with _clone_jobs_lock:
+        _clone_jobs[job_id] = state
+
+    def _worker() -> None:
+        os.makedirs(final_dst, exist_ok=True)
+        rsync = shutil.which("rsync")
+        try:
+            for item in normalized_sources:
+                if state.status == "cancelled":
+                    break
+                name = Path(item).name or "origen"
+                target = (
+                    final_dst
+                    if len(normalized_sources) == 1 and os.path.isdir(item)
+                    else os.path.join(final_dst, name)
+                )
+                state.current_item = _limit(item, 120)
+                if rsync:
+                    src_arg = item.rstrip("/") + "/" if os.path.isdir(item) else item
+                    dst_arg = target if os.path.isdir(item) else final_dst
+                    if os.path.isdir(item):
+                        os.makedirs(dst_arg, exist_ok=True)
+                    args = [rsync, "-a"]
+                    if mode == "move_verified":
+                        args.append("--remove-source-files")
+                    args.extend([src_arg, dst_arg])
+                    proc = subprocess.Popen(  # noqa: S603
+                        args,
+                        stdout=subprocess.PIPE,
+                        stderr=subprocess.STDOUT,
+                        text=True,
+                    )
+                    state._proc = proc
+                    rc = proc.wait()
+                    if rc != 0:
+                        state.exit_code = rc
+                        state.status = "error"
+                        state.message = f"rsync finalizó con código {rc}."
+                        state.finished_at = time.time()
+                        return
+                    state.files_copied += 1
+                else:
+                    if os.path.isdir(item):
+                        shutil.copytree(item, target, dirs_exist_ok=True)
+                        if mode == "move_verified":
+                            shutil.rmtree(item, ignore_errors=True)
+                    else:
+                        shutil.copy2(item, os.path.join(final_dst, name))
+                        if mode == "move_verified":
+                            os.unlink(item)
+                    state.files_copied += 1
+            state.exit_code = 0
+            state.finished_at = time.time()
+            if state.status != "cancelled":
+                state.status = "completed"
+                state.message = (
+                    f"Completado: {state.files_copied:,} elementos transferidos."
+                )
+        except OSError as err:
+            state.status = "error"
+            state.message = f"Error transfiriendo archivos: {err}"
             state.finished_at = time.time()
         finally:
             state._proc = None

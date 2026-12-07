@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import os
 import subprocess
+import sys
 from pathlib import Path
 
 from discoclaro.platform import windows
@@ -21,7 +22,10 @@ from discoclaro.platform.icon import ensure_discoclaro_ico
 
 def launch_system_tray(*, port: int = 8347) -> int:
     """Lanza el ícono residente en la Bandeja del Sistema junto al reloj de
-    Windows de forma desacoplada y sin ventana de consola. Devuelve el PID."""
+    Windows de forma desacoplada y sin ventana de consola. Devuelve el PID.
+    En Linux/macOS no lanza el tray de WinForms y devuelve 0."""
+    if sys.platform != "win32":
+        return 0
     workdir = Path(__file__).resolve().parents[3]
     icon_path = workdir / "src" / "discoclaro" / "assets" / "discoclaro.ico"
     try:

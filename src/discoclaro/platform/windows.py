@@ -8,18 +8,25 @@ import csv
 import ctypes
 import io
 import logging
-import msvcrt
 import ntpath
 import os
+import shutil
 import stat
 import subprocess
 import sys
 import time
-import winreg
 import xml.etree.ElementTree as ElementTree
 from collections.abc import Callable, Iterable, Mapping, Sequence
-from ctypes import wintypes
 from pathlib import Path
+
+if sys.platform == "win32":
+    import msvcrt
+    import winreg
+    from ctypes import wintypes
+else:
+    msvcrt = None  # type: ignore[assignment]
+    winreg = None  # type: ignore[assignment]
+    wintypes = None  # type: ignore[assignment]
 
 from discoclaro.domain.classify import ENVIRONMENT_VARIABLES
 from discoclaro.domain.models import Program, SystemFile
@@ -52,26 +59,32 @@ class UnsafeDataLocation(OSError):
     """La carpeta o el archivo no es seguro para escribir: enlace o varios nombres."""
 
 
-class _ShellExecuteInfo(ctypes.Structure):
-    """`SHELLEXECUTEINFOW`, la estructura de `ShellExecuteExW`."""
+if sys.platform == "win32" and wintypes is not None:
 
-    _fields_ = (
-        ("cbSize", wintypes.DWORD),
-        ("fMask", ctypes.c_ulong),
-        ("hwnd", wintypes.HWND),
-        ("lpVerb", wintypes.LPCWSTR),
-        ("lpFile", wintypes.LPCWSTR),
-        ("lpParameters", wintypes.LPCWSTR),
-        ("lpDirectory", wintypes.LPCWSTR),
-        ("nShow", ctypes.c_int),
-        ("hInstApp", wintypes.HINSTANCE),
-        ("lpIDList", ctypes.c_void_p),
-        ("lpClass", wintypes.LPCWSTR),
-        ("hkeyClass", wintypes.HKEY),
-        ("dwHotKey", wintypes.DWORD),
-        ("hIconOrMonitor", wintypes.HANDLE),
-        ("hProcess", wintypes.HANDLE),
-    )
+    class _ShellExecuteInfo(ctypes.Structure):
+        """`SHELLEXECUTEINFOW`, la estructura de `ShellExecuteExW`."""
+
+        _fields_ = (
+            ("cbSize", wintypes.DWORD),
+            ("fMask", ctypes.c_ulong),
+            ("hwnd", wintypes.HWND),
+            ("lpVerb", wintypes.LPCWSTR),
+            ("lpFile", wintypes.LPCWSTR),
+            ("lpParameters", wintypes.LPCWSTR),
+            ("lpDirectory", wintypes.LPCWSTR),
+            ("nShow", ctypes.c_int),
+            ("hInstApp", wintypes.HINSTANCE),
+            ("lpIDList", ctypes.c_void_p),
+            ("lpClass", wintypes.LPCWSTR),
+            ("hkeyClass", wintypes.HKEY),
+            ("dwHotKey", wintypes.DWORD),
+            ("hIconOrMonitor", wintypes.HANDLE),
+            ("hProcess", wintypes.HANDLE),
+        )
+else:
+
+    class _ShellExecuteInfo:  # type: ignore[no-redef]
+        """Placeholder en plataformas POSIX."""
 
 
 def fixed_drive_roots(
@@ -128,30 +141,39 @@ def _env_app_dir(environ: Mapping[str, str] | None, variable: str) -> Path:
 
 
 def default_data_dir(environ: Mapping[str, str] | None = None) -> Path:
-    """Carpeta de datos propia de discoclaro: `%LOCALAPPDATA%\\discoclaro`.
-
-    Ahí se guardan las fotos; no se sincroniza entre equipos. Lanza `OSError` si
-    `LOCALAPPDATA` falta o no es una ruta absoluta con unidad. `environ` se puede
-    inyectar para probar sin tocar las variables reales.
-    """
+    """Carpeta de datos propia de discoclaro: `%LOCALAPPDATA%\\discoclaro` en Windows,
+    `~/Library/Application Support/discoclaro` en macOS o `~/.local/share/discoclaro`
+    en Linux."""
+    if sys.platform != "win32" and environ is None:
+        if sys.platform == "darwin":
+            return Path.home() / "Library" / "Application Support" / APP_FOLDER
+        xdg = os.environ.get("XDG_DATA_HOME")
+        if xdg:
+            return Path(xdg) / APP_FOLDER
+        return Path.home() / ".local" / "share" / APP_FOLDER
     return _env_app_dir(environ, "LOCALAPPDATA")
 
 
 def default_config_dir(environ: Mapping[str, str] | None = None) -> Path:
-    """Carpeta de configuración propia de discoclaro: `%APPDATA%\\discoclaro`.
-
-    Ahí va `config.toml`, el que edita el usuario a mano (T2.6); a diferencia de la
-    carpeta de datos, esta sí es la "roaming" que Windows puede llevar entre equipos.
-    Lanza `OSError` si `APPDATA` falta o no es una ruta absoluta con unidad.
-    """
+    """Carpeta de configuración propia de discoclaro: `%APPDATA%\\discoclaro` en
+    Windows, `~/Library/Application Support/discoclaro` en macOS o
+    `~/.config/discoclaro` en Linux."""
+    if sys.platform != "win32" and environ is None:
+        if sys.platform == "darwin":
+            return Path.home() / "Library" / "Application Support" / APP_FOLDER
+        xdg = os.environ.get("XDG_CONFIG_HOME")
+        if xdg:
+            return Path(xdg) / APP_FOLDER
+        return Path.home() / ".config" / APP_FOLDER
     return _env_app_dir(environ, "APPDATA")
 
 
 def is_admin(is_user_an_admin: Callable[[], int] | None = None) -> bool:
-    """Si este proceso tiene permisos de administrador (está elevado).
-
-    Si no se puede saber, se asume que no. La función de Windows se puede inyectar.
-    """
+    """Si este proceso tiene permisos de administrador (elevado en Windows o root
+    en Linux/macOS)."""
+    if sys.platform != "win32" and is_user_an_admin is None:
+        geteuid = getattr(os, "geteuid", None)
+        return bool(geteuid() == 0) if callable(geteuid) else False
     try:
         return bool((is_user_an_admin or _shell32_is_user_an_admin)())
     except (OSError, AttributeError):
@@ -273,8 +295,8 @@ def ensure_safe_to_write(
 
 
 def pause_requested(
-    kbhit: Callable[[], bool] = msvcrt.kbhit,
-    getch: Callable[[], bytes] = msvcrt.getch,
+    kbhit: Callable[[], bool] | None = None,
+    getch: Callable[[], bytes] | None = None,
 ) -> bool:
     """Si se pulsó la tecla de pausar (T1.10) desde la última vez que se miró.
 
@@ -283,6 +305,11 @@ def pause_requested(
     que el programa la lea en ese momento. `kbhit` y `getch` se pueden inyectar para
     probar sin un teclado real.
     """
+    if kbhit is None or getch is None:
+        if msvcrt is None:
+            return False
+        kbhit = kbhit or msvcrt.kbhit
+        getch = getch or msvcrt.getch
     pressed = False
     while kbhit():
         if getch().lower() == PAUSE_KEY:
@@ -472,10 +499,14 @@ def environment_variables(environ: Mapping[str, str] | None = None) -> dict[str,
 # Las tres claves "Desinstalar" del registro (T2B.1): la de la máquina, la de los
 # programas de 32 bits en un Windows de 64, y la del usuario actual.
 _UNINSTALL_PATH = r"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall"
-_UNINSTALL_ROOTS = (
-    (winreg.HKEY_LOCAL_MACHINE, _UNINSTALL_PATH),
-    (winreg.HKEY_LOCAL_MACHINE, "SOFTWARE\\WOW6432Node\\" + _UNINSTALL_PATH),
-    (winreg.HKEY_CURRENT_USER, _UNINSTALL_PATH),
+_UNINSTALL_ROOTS: tuple[tuple[int, str], ...] = (
+    (
+        (winreg.HKEY_LOCAL_MACHINE, _UNINSTALL_PATH),
+        (winreg.HKEY_LOCAL_MACHINE, "SOFTWARE\\WOW6432Node\\" + _UNINSTALL_PATH),
+        (winreg.HKEY_CURRENT_USER, _UNINSTALL_PATH),
+    )
+    if winreg is not None
+    else ()
 )
 
 
@@ -1010,19 +1041,58 @@ def _windows_task_dialog(title: str, message: str) -> bool | None:
         kernel32.ReleaseActCtx(h_ctx)
 
 
+def _posix_confirm_dialog(title: str, message: str) -> bool:
+    """Diálogo nativo en macOS (`osascript`) o Linux (`zenity`/`kdialog`)."""
+    try:
+        if sys.platform == "darwin":
+            osa = shutil.which("osascript")
+            if not osa:
+                return False
+            env = {**os.environ, "DC_TITLE": title, "DC_MSG": message}
+            script = (
+                'display dialog (system attribute "DC_MSG") '
+                'with title (system attribute "DC_TITLE") '
+                'buttons {"Cancelar", "Autorizar"} default button "Cancelar"'
+            )
+            res = subprocess.run(  # noqa: S603
+                [osa, "-e", script],
+                env=env,
+                capture_output=True,
+                text=True,
+                timeout=120.0,
+            )
+            return res.returncode == 0 and "Autorizar" in (res.stdout or "")
+        zenity = shutil.which("zenity")
+        if zenity:
+            res = subprocess.run(  # noqa: S603
+                [zenity, "--question", f"--title={title}", f"--text={message}"],
+                capture_output=True,
+                timeout=120.0,
+            )
+            return res.returncode == 0
+        kdialog = shutil.which("kdialog")
+        if kdialog:
+            res = subprocess.run(  # noqa: S603
+                [kdialog, "--title", title, "--yesno", message],
+                capture_output=True,
+                timeout=120.0,
+            )
+            return res.returncode == 0
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+    return False
+
+
 def confirm_native_dialog(
     title: str,
     message: str,
     *,
     message_box: Callable[[int, str, str, int], int] | None = None,
 ) -> bool:
-    """Muestra un diálogo nativo de Windows (fuera del control del navegador) en
-    primer plano y devuelve `True` solo si el usuario autoriza la acción.
-
-    En Windows 10/11 usa `TaskDialogIndirect` (comctl32 v6) con escudo de
-    seguridad nativo y botones Command Link formales; si no está disponible o si
-    se inyecta `message_box` en pruebas, recurre a `MessageBoxW`.
-    """
+    """Muestra un diálogo nativo del sistema operativo en primer plano y devuelve
+    `True` solo si el usuario autoriza la acción."""
+    if sys.platform != "win32" and message_box is None:
+        return _posix_confirm_dialog(title, message)
     if message_box is None:
         modern_result = _windows_task_dialog(title, message)
         if modern_result is not None:
@@ -1055,15 +1125,23 @@ def open_in_explorer(
     *,
     run: Callable[..., subprocess.CompletedProcess] = subprocess.run,
 ) -> bool:
-    """Abre `path` en el Explorador de Windows (`explorer.exe`). Si `path` es un
-    archivo existente, abre su carpeta contenedora con `/select,<archivo>` para
-    dejarlo resaltado; si es una carpeta, la abre directamente."""
+    """Abre `path` en el explorador de archivos nativo (Explorer, Finder o xdg-open)."""
     if not path or not os.path.exists(path):
         return False
-    windir = os.environ.get("WINDIR", r"C:\Windows")
-    explorer = str(Path(windir) / "explorer.exe")
     norm = os.path.normpath(path)
-    args = [explorer, norm] if os.path.isdir(norm) else [explorer, f"/select,{norm}"]
+    if sys.platform == "darwin":
+        args = ["open", norm] if os.path.isdir(norm) else ["open", "-R", norm]
+    elif sys.platform != "win32":
+        target = norm if os.path.isdir(norm) else str(Path(norm).parent)
+        args = ["xdg-open", target]
+    else:
+        windir = os.environ.get("WINDIR", r"C:\Windows")
+        explorer = str(Path(windir) / "explorer.exe")
+        args = (
+            [explorer, norm]
+            if os.path.isdir(norm)
+            else [explorer, f"/select,{norm}"]
+        )
     try:
         run(args, timeout=10.0)
     except (OSError, subprocess.TimeoutExpired):
@@ -1076,12 +1154,21 @@ def send_path_to_recycle_bin(
     *,
     run: Callable[..., subprocess.CompletedProcess] = subprocess.run,
 ) -> bool:
-    """Envía un archivo o carpeta a la Papelera de reciclaje de Windows usando la
-    API nativa `Microsoft.VisualBasic.FileIO.FileSystem` desde PowerShell (sin
-    dependencias externas, sin `shell=True`, pasando la ruta por variable de
-    entorno para que ningún carácter especial se interprete como código)."""
+    """Envía un archivo o carpeta a la Papelera del sistema (Windows, Linux o macOS)."""
     if not path or not os.path.exists(path):
         return False
+    if sys.platform != "win32" and run is subprocess.run:
+        trash = _posix_trash_dir()
+        try:
+            trash.mkdir(parents=True, exist_ok=True)
+            src = Path(path)
+            dst = trash / src.name
+            if dst.exists():
+                dst = trash / f"{src.stem}_{int(time.time())}{src.suffix}"
+            shutil.move(str(src), str(dst))
+            return True
+        except OSError:
+            return False
     script = (
         "Add-Type -AssemblyName Microsoft.VisualBasic; "
         "$p = $env:DISCOCLARO_TRASH_TARGET; "
@@ -1233,9 +1320,42 @@ SHERB_NOPROGRESSUI = 0x00000002
 SHERB_NOSOUND = 0x00000004
 
 
+def _posix_trash_dir() -> Path:
+    if sys.platform == "darwin":
+        return Path.home() / ".Trash"
+    xdg = os.environ.get("XDG_DATA_HOME")
+    base = Path(xdg) if xdg else Path.home() / ".local" / "share"
+    return base / "Trash" / "files"
+
+
 def recycle_bin_stats() -> tuple[int, int]:
-    """Devuelve `(total_bytes, total_items)` acumulados en la Papelera de
-    reciclaje de TODOS los discos de Windows usando `SHQueryRecycleBinW`."""
+    """Devuelve `(total_bytes, total_items)` acumulados en la Papelera del sistema."""
+    if sys.platform != "win32":
+        trash = _posix_trash_dir()
+        if not trash.is_dir():
+            return 0, 0
+        total_bytes = 0
+        items = 0
+        try:
+            for entry in trash.iterdir():
+                items += 1
+                try:
+                    if entry.is_file() or entry.is_symlink():
+                        total_bytes += entry.lstat().st_size
+                    elif entry.is_dir():
+                        for root, _, files in os.walk(entry):
+                            for fn in files:
+                                try:
+                                    total_bytes += os.lstat(
+                                        os.path.join(root, fn)
+                                    ).st_size
+                                except OSError:
+                                    pass
+                except OSError:
+                    pass
+        except OSError:
+            return 0, 0
+        return total_bytes, items
     try:
         info = _SHQUERYRBINFO()
         info.cbSize = ctypes.sizeof(_SHQUERYRBINFO)
@@ -1248,9 +1368,20 @@ def recycle_bin_stats() -> tuple[int, int]:
 
 
 def empty_recycle_bin() -> bool:
-    """Vacía completamente la Papelera de reciclaje de Windows en todos los
-    discos usando `SHEmptyRecycleBinW` (sin ventana adicional, tras la
-    confirmación nativa de discoclaro)."""
+    """Vacía completamente la Papelera del sistema."""
+    if sys.platform != "win32":
+        trash = _posix_trash_dir()
+        if not trash.is_dir():
+            return True
+        try:
+            for entry in list(trash.iterdir()):
+                if entry.is_dir() and not entry.is_symlink():
+                    shutil.rmtree(entry, ignore_errors=True)
+                else:
+                    entry.unlink(missing_ok=True)
+            return True
+        except OSError:
+            return False
     try:
         flags = SHERB_NOCONFIRMATION | SHERB_NOPROGRESSUI | SHERB_NOSOUND
         hr = ctypes.windll.shell32.SHEmptyRecycleBinW(None, None, flags)

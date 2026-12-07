@@ -107,12 +107,11 @@ def test_impossible_numbers_from_the_system_are_not_swallowed():
         volumes.list_volumes(["C:\\"], fake_usage(table))
 
 
-def test_default_roots_outside_windows_say_so(monkeypatch):
+def test_default_roots_outside_windows_returns_posix_roots(monkeypatch):
     monkeypatch.setattr(volumes, "sys", types.SimpleNamespace(platform="linux"))
-    with pytest.raises(NotImplementedError):
-        volumes.default_roots()
-    with pytest.raises(NotImplementedError):
-        volumes.list_volumes(disk_usage=fake_usage(TABLE))
+    roots = volumes.default_roots()
+    assert isinstance(roots, list)
+    assert len(roots) >= 1
 
 
 def test_default_roots_on_windows_come_from_the_platform_module(monkeypatch):
